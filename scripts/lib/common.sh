@@ -41,9 +41,16 @@ have() {
 snapshot_command() {
   local name="$1"
   shift
+  if [[ ! "$name" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    die "invalid snapshot name: $name"
+  fi
   local out="${SNAPSHOT_DIR}/${name}-${TIMESTAMP}.txt"
-  "$@" >"$out" 2>&1 || true
+  set +e
+  "$@" >"$out" 2>&1
+  local status=$?
+  set -e
   printf '%s\n' "$out"
+  return "$status"
 }
 
 kv() {

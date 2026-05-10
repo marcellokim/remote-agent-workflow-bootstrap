@@ -347,9 +347,16 @@ have() {
 snapshot_command() {
   local name="$1"
   shift
+  if [[ ! "$name" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    die "invalid snapshot name: $name"
+  fi
   local out="${SNAPSHOT_DIR}/${name}-${TIMESTAMP}.txt"
-  "$@" >"$out" 2>&1 || true
+  set +e
+  "$@" >"$out" 2>&1
+  local status=$?
+  set -e
   printf '%s\n' "$out"
+  return "$status"
 }
 
 kv() {
@@ -387,6 +394,8 @@ SCHEMA = ROOT / "config" / "identity.schema.yaml"
 def parse_scalar(value):
     if value == "null":
         return None
+    if value.startswith('"'):
+        return json.loads(value)
     if value.isdigit():
         return int(value)
     return value
@@ -424,8 +433,11 @@ def dump_simple_yaml(data, indent=0):
         elif value is None:
             lines.append(f"{prefix}{key}: null")
         else:
-            escaped = str(value).replace("\\n", " ")
-            lines.append(f"{prefix}{key}: {escaped}")
+            if isinstance(value, int):
+                lines.append(f"{prefix}{key}: {value}")
+            else:
+                escaped = str(value).replace("\\n", " ")
+                lines.append(f"{prefix}{key}: {json.dumps(escaped)}")
     return lines
 
 
@@ -441,6 +453,15 @@ def set_path(data, dotted, value):
     for part in parts[:-1]:
         cur = cur.setdefault(part, {})
     cur[parts[-1]] = value
+
+
+def schema_leaf(schema, dotted):
+    cur = schema
+    for part in dotted.split("."):
+        if not isinstance(cur, dict) or part not in cur:
+            return None, False
+        cur = cur[part]
+    return cur, not isinstance(cur, dict)
 
 
 def get_path(data, dotted):
@@ -467,7 +488,18 @@ def main():
     if len(sys.argv) < 4:
         print("set requires value", file=sys.stderr)
         return 2
-    set_path(data, sys.argv[2], sys.argv[3])
+    schema = load_simple_yaml(SCHEMA)
+    leaf, allowed = schema_leaf(schema, sys.argv[2])
+    if not allowed:
+        print(f"unknown identity path: {sys.argv[2]}", file=sys.stderr)
+        return 2
+    value = parse_scalar(sys.argv[3])
+    if isinstance(leaf, int) and isinstance(value, str):
+        if not value.isdigit():
+            print(f"identity path expects integer: {sys.argv[2]}", file=sys.stderr)
+            return 2
+        value = int(value)
+    set_path(data, sys.argv[2], value)
     IDENTITY.write_text("\\n".join(dump_simple_yaml(data)) + "\\n")
     print(f"{sys.argv[2]}={sys.argv[3]}")
     return 0
