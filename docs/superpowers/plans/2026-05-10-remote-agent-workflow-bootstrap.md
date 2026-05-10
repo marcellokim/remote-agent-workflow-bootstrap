@@ -1731,6 +1731,15 @@ pass "Hermes skill migration policy applied"
 
 Expected: this first implementation guarantees SOUL policy and exclusion; later enhancements may add deeper skill-copy logic from `sources/`.
 
+Hardening applied in the implementation:
+- Build a manifest from required templates plus optional docs/source material that actually exists.
+- Treat `docs/hermes-attach-shortlist.md`, `docs/hermes-skill-migration-brief.md`, and `sources/` as optional inputs.
+- Include only intended non-secret source file types from `sources/`; exclude hidden files, keys, env files, and archive outputs.
+- Use the encoded PowerShell WSL invocation pattern with `SSH_ALIAS_PLAIN` and `remote_wsl.distro` validation.
+- Make `DRY_RUN=1` local-only: print bundle manifest and planned remote actions without SSH writes.
+- Limit portfolio-polisher removal to paths under `~/.hermes/skills`.
+- Verify both SOUL policy markers and portfolio-polisher exclusion after the remote apply.
+
 - [ ] **Step 4: Verify syntax**
 
 Run:
