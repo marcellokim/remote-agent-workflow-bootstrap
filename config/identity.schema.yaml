@@ -1,0 +1,26 @@
+local_mac:
+  username: null
+  home: null
+  codex_workspace_root: null
+
+tailscale:
+  selected_host: null
+  selected_ip: null
+  selected_dns_name: null
+
+remote_windows:
+  username: null
+  hostname: null
+  ssh_port: 22
+
+remote_wsl:
+  distro: null
+  linux_user: null
+  home: null
+
+hermes:
+  cli_path: null
+  home: null
+  config_path: null
+  gateway_unit: null
+  gateway_unit_type: null

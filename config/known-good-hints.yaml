@@ -1,0 +1,23 @@
+portability:
+  intended_for:
+    - fresh macOS machine with Codex installed
+    - different macOS username
+    - different Tailscale machine name
+    - different Windows username
+    - different WSL Ubuntu distro name
+  never_assume:
+    - macOS username
+    - remote Windows username
+    - Tailscale hostname
+    - SSH key path beyond standard defaults
+    - WSL distro name
+    - Hermes install path
+
+known_good_examples:
+  ssh_alias_plain: workbox-plain
+  ssh_alias_wsl: workbox
+  tailscale_host_example: yd-pc.tail4e595d.ts.net
+  windows_user_example: marce
+  wsl_distro_example: Ubuntu-24.04
+  hermes_home_example: /home/marce/.hermes
+  hermes_cli_example: /home/marce/.local/bin/hermes

@@ -1,0 +1,28 @@
+authority:
+  autonomous_reversible_work: true
+  ask_for_credentials: true
+  ask_for_destructive_actions: true
+  ask_for_external_production_writes: true
+
+secrets:
+  never_write_to_recovery_workspace:
+    - ssh_private_keys
+    - tailscale_auth_keys
+    - api_tokens
+    - discord_tokens
+    - hermes_env_values
+  allowed_secure_locations:
+    - ~/.ssh
+    - macOS Keychain
+    - Tailscale login/session
+    - ~/.hermes/.env
+    - Windows Credential Manager
+
+held_items:
+  coder_profile: hold
+
+excluded_migrations:
+  - portfolio-polisher
+
+success_level:
+  required: full_interop
