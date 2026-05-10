@@ -38,14 +38,19 @@ import sys
 from pathlib import Path
 
 raw = Path(sys.argv[1]).read_bytes()
-for encoding in ("utf-16-le", "utf-8", "cp949", "latin-1"):
-    try:
-        text = raw.decode(encoding)
-        break
-    except UnicodeDecodeError:
-        continue
+if raw.startswith(b"\xff\xfe") or raw.startswith(b"\xfe\xff"):
+    text = raw.decode("utf-16", errors="ignore")
+elif raw and raw[1::2].count(0) / max(len(raw[1::2]), 1) > 0.3:
+    text = raw.decode("utf-16-le", errors="ignore")
 else:
-    text = raw.decode("utf-8", errors="ignore")
+    for encoding in ("utf-8", "cp949", "latin-1"):
+        try:
+            text = raw.decode(encoding)
+            break
+        except UnicodeDecodeError:
+            continue
+    else:
+        text = raw.decode("utf-8", errors="ignore")
 
 text = text.replace("\x00", "").replace("\ufeff", "")
 candidates = []

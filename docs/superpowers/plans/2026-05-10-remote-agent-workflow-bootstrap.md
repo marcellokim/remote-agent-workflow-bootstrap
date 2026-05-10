@@ -819,23 +819,40 @@ Write a script that:
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
+
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/common.sh"
 
 log_file="${LOG_DIR}/20_setup_ssh_workbox-${TIMESTAMP}.log"
 exec > >(tee "$log_file") 2>&1
 
+marker_start="# BEGIN CODEX-HERMES-REMOTE-WORKFLOW"
+marker_end="# END CODEX-HERMES-REMOTE-WORKFLOW"
+
+require_single_line() {
+  local label="$1"
+  local value="$2"
+  if [[ "$value" == *$'\n'* || "$value" == *$'\r'* ]]; then
+    die "${label} must be a single line"
+  fi
+}
+
+require_ssh_alias() {
+  local label="$1"
+  local value="$2"
+  require_single_line "$label" "$value"
+  [[ "$value" =~ ^[A-Za-z0-9._-]+$ ]] || die "${label} contains characters unsafe for ssh config Host: ${value}"
+}
+
+require_ssh_token() {
+  local label="$1"
+  local value="$2"
+  require_single_line "$label" "$value"
+  [[ "$value" =~ ^[^[:space:]#]+$ ]] || die "${label} contains whitespace or comment characters unsafe for ssh config: ${value}"
+}
+
 host="$(identity_get tailscale.selected_host)"
 [ -n "$host" ] || partial "No Tailscale host selected; run 10_discover_tailscale_targets.sh first"
-
-ssh_dir="$HOME/.ssh"
-mkdir -p "$ssh_dir"
-chmod 700 "$ssh_dir"
-
-identity_file="${ssh_dir}/id_ed25519"
-if [ ! -f "$identity_file" ]; then
-  ssh-keygen -t ed25519 -f "$identity_file" -N "" -C "codex-hermes-remote-workflow-$(id -un)@$(hostname)"
-  chmod 600 "$identity_file"
-fi
+require_ssh_token "tailscale.selected_host" "$host"
 
 windows_user="${WINDOWS_USER:-}"
 if [ -z "$windows_user" ]; then
@@ -843,61 +860,178 @@ if [ -z "$windows_user" ]; then
 fi
 if [ -z "$windows_user" ]; then
   kv "USER_ACTION_REQUIRED" "remote_windows_username"
+  kv "LOG_FILE" "$log_file"
   partial "Set WINDOWS_USER or config/identity.yaml remote_windows.username before SSH config setup"
 fi
+require_single_line "remote_windows.username" "$windows_user"
+require_ssh_token "remote_windows.username" "$windows_user"
 
 ssh_alias_plain="${SSH_ALIAS_PLAIN:-workbox-plain}"
 ssh_alias_wsl="${SSH_ALIAS_WSL:-workbox}"
-ssh_port="${SSH_PORT:-22}"
-config_file="${ssh_dir}/config"
-touch "$config_file"
-chmod 600 "$config_file"
-cp "$config_file" "${config_file}.bak-${TIMESTAMP}"
+require_ssh_alias "SSH_ALIAS_PLAIN" "$ssh_alias_plain"
+require_ssh_alias "SSH_ALIAS_WSL" "$ssh_alias_wsl"
 
-block="$(sed \
-  -e "s|{{SSH_ALIAS_PLAIN}}|${ssh_alias_plain}|g" \
-  -e "s|{{SSH_ALIAS_WSL}}|${ssh_alias_wsl}|g" \
-  -e "s|{{TAILSCALE_HOST}}|${host}|g" \
-  -e "s|{{WINDOWS_USER}}|${windows_user}|g" \
-  -e "s|{{SSH_PORT}}|${ssh_port}|g" \
-  -e "s|{{IDENTITY_FILE}}|${identity_file}|g" \
-  -e "s|{{WSL_DISTRO}}|Ubuntu|g" \
-  "${KIT_ROOT}/templates/ssh_config_block.template")"
+ssh_port="${SSH_PORT:-$(identity_get remote_windows.ssh_port)}"
+ssh_port="${ssh_port:-22}"
+[[ "$ssh_port" =~ ^[0-9]+$ ]] || die "SSH_PORT must be numeric: ${ssh_port}"
 
-python3 - "$config_file" "$block" <<'PY'
+ssh_dir="$HOME/.ssh"
+identity_file="${SSH_IDENTITY_FILE:-${ssh_dir}/id_ed25519}"
+require_ssh_token "SSH_IDENTITY_FILE" "$identity_file"
+
+if [ "${DRY_RUN:-0}" = "1" ]; then
+  kv "DRY_RUN" "1"
+else
+  mkdir -p "$ssh_dir"
+  chmod 700 "$ssh_dir"
+  if [ ! -f "$identity_file" ]; then
+    if [ "${CREATE_SSH_KEY:-0}" != "1" ]; then
+      kv "USER_ACTION_REQUIRED" "ssh_key_create"
+      kv "SSH_IDENTITY_FILE" "$identity_file"
+      kv "LOG_FILE" "$log_file"
+      partial "SSH identity file missing; rerun with CREATE_SSH_KEY=1 after approving key creation"
+    fi
+    ssh-keygen -t ed25519 -f "$identity_file" -N "" -C "codex-hermes-remote-workflow-$(id -un)@$(hostname)"
+    chmod 600 "$identity_file"
+  fi
+fi
+
+wsl_distro="$(identity_get remote_wsl.distro)"
+if [ -n "$wsl_distro" ]; then
+  require_single_line "remote_wsl.distro" "$wsl_distro"
+fi
+
+template_file="${KIT_ROOT}/templates/ssh_config_block.template"
+[ -f "$template_file" ] || die "Missing SSH config template: ${template_file}"
+
+config_file="${SSH_CONFIG_FILE:-${ssh_dir}/config}"
+backup_file="${config_file}.bak-${TIMESTAMP}"
+
+rendered_block="$(python3 - "$template_file" "$ssh_alias_plain" "$ssh_alias_wsl" "$host" "$windows_user" "$ssh_port" "$identity_file" "$wsl_distro" <<'PY'
+import base64
 import sys
 from pathlib import Path
-path = Path(sys.argv[1])
-block = sys.argv[2]
-start = "# BEGIN CODEX-HERMES-REMOTE-WORKFLOW"
-end = "# END CODEX-HERMES-REMOTE-WORKFLOW"
-text = path.read_text()
-if start in text and end in text:
-    before = text.split(start)[0].rstrip()
-    after = text.split(end, 1)[1].lstrip()
-    text = (before + "\n\n" if before else "") + block + ("\n\n" + after if after else "\n")
+
+template, alias_plain, alias_wsl, host, user, port, identity_file, distro = sys.argv[1:9]
+
+if distro:
+    escaped = distro.replace("'", "''")
+    ps_script = (
+        f"$Distro = '{escaped}'; "
+        "& wsl.exe -d $Distro --cd '~' -e bash -lc 'tmux new -A -s hermes'"
+    )
+    encoded = base64.b64encode(ps_script.encode("utf-16-le")).decode("ascii")
+    wsl_block = "\n".join(
+        [
+            "  RequestTTY yes",
+            f"  RemoteCommand powershell.exe -NoLogo -NoProfile -EncodedCommand {encoded}",
+        ]
+    )
 else:
-    text = text.rstrip() + "\n\n" + block + "\n"
-path.write_text(text)
+    wsl_block = "\n".join(
+        [
+            "  # RequestTTY and RemoteCommand are deferred until scripts/30_probe_windows_wsl.sh",
+            "  # discovers remote_wsl.distro. Re-run scripts/20_setup_ssh_workbox.sh after that probe.",
+        ]
+    )
+
+text = Path(template).read_text()
+replacements = {
+    "{{SSH_ALIAS_PLAIN}}": alias_plain,
+    "{{SSH_ALIAS_WSL}}": alias_wsl,
+    "{{TAILSCALE_HOST}}": host,
+    "{{WINDOWS_USER}}": user,
+    "{{SSH_PORT}}": port,
+    "{{IDENTITY_FILE}}": identity_file,
+    "{{WSL_REMOTE_COMMAND_BLOCK}}": wsl_block,
+}
+for token, value in replacements.items():
+    text = text.replace(token, value)
+print(text.rstrip())
 PY
+)"
+
+if [ "${DRY_RUN:-0}" = "1" ]; then
+  printf '%s\n' "$rendered_block"
+  kv "SSH_CONFIG_FILE" "$config_file"
+  kv "SSH_CONFIG_BACKUP" "$backup_file"
+  kv "LOG_FILE" "$log_file"
+  pass "DRY_RUN rendered SSH aliases without editing ssh config"
+fi
+
+touch "$config_file"
+chmod 600 "$config_file"
+cp "$config_file" "$backup_file"
+
+python3 - "$config_file" "$rendered_block" "$marker_start" "$marker_end" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+block = sys.argv[2].rstrip() + "\n"
+start = sys.argv[3]
+end = sys.argv[4]
+text = path.read_text() if path.exists() else ""
+
+start_count = text.count(start)
+end_count = text.count(end)
+if start_count != end_count:
+    raise SystemExit(
+        f"corrupt managed SSH block: {start_count} start marker(s), {end_count} end marker(s)"
+    )
+if start_count > 1:
+    raise SystemExit(f"multiple managed SSH blocks found: {start_count}")
+
+if start_count == 1:
+    prefix, rest = text.split(start, 1)
+    _, suffix = rest.split(end, 1)
+    new_text = prefix.rstrip()
+    if new_text:
+        new_text += "\n\n"
+    new_text += block
+    if suffix.strip():
+        new_text += "\n" + suffix.lstrip()
+else:
+    new_text = text.rstrip()
+    if new_text:
+        new_text += "\n\n"
+    new_text += block
+
+path.write_text(new_text)
+PY
+
+if ! ssh -F "$config_file" -G "$ssh_alias_plain" >/dev/null 2>"${SNAPSHOT_DIR}/ssh-config-check-${TIMESTAMP}.err"; then
+  cat "${SNAPSHOT_DIR}/ssh-config-check-${TIMESTAMP}.err"
+  kv "SSH_CONFIG_BACKUP" "$backup_file"
+  kv "LOG_FILE" "$log_file"
+  partial "SSH config syntax check failed after writing managed block"
+fi
 
 identity_set remote_windows.username "$windows_user"
 identity_set remote_windows.ssh_port "$ssh_port"
 
-if ssh -o BatchMode=yes -o ConnectTimeout=8 "$ssh_alias_plain" "echo WINDOWS_SSH_OK" | grep -q WINDOWS_SSH_OK; then
+if ssh -F "$config_file" -o BatchMode=yes -o ConnectTimeout=8 "$ssh_alias_plain" "echo WINDOWS_SSH_OK" | grep -q WINDOWS_SSH_OK; then
   kv "SSH_ALIAS_WORKBOX_PLAIN" "PASS"
 else
   kv "SSH_ALIAS_WORKBOX_PLAIN" "FAIL"
+  kv "SSH_CONFIG_BACKUP" "$backup_file"
+  kv "LOG_FILE" "$log_file"
   partial "SSH alias written, but authentication or remote OpenSSH is not ready"
 fi
 
 kv "SSH_ALIAS_PLAIN" "$ssh_alias_plain"
 kv "SSH_ALIAS_WSL" "$ssh_alias_wsl"
+kv "SSH_CONFIG_BACKUP" "$backup_file"
 kv "LOG_FILE" "$log_file"
+if [ -n "$wsl_distro" ]; then
+  kv "WSL_DISTRO" "$wsl_distro"
+else
+  kv "WSL_DISTRO" "deferred"
+fi
 pass "SSH aliases configured"
 ```
 
-Expected: script writes marker-bounded SSH config and asks for `WINDOWS_USER` only when not discovered. If `remote_wsl.distro` is not known yet, the WSL alias is written without a guessed `RemoteCommand`; after `scripts/30_probe_windows_wsl.sh` discovers the distro, rerun this script to install the concrete WSL command. `DRY_RUN=1` renders the marker-bounded block without creating keys or editing `~/.ssh/config`.
+Expected: script writes marker-bounded SSH config, asks for `WINDOWS_USER` only when not discovered, and requires `CREATE_SSH_KEY=1` before creating a missing SSH key. If `remote_wsl.distro` is not known yet, the WSL alias is written without a guessed `RemoteCommand`; after `scripts/30_probe_windows_wsl.sh` discovers the distro, rerun this script to install the concrete WSL command. `DRY_RUN=1` renders the marker-bounded block without creating keys or editing `~/.ssh/config`.
 
 - [ ] **Step 3: Create `scripts/30_probe_windows_wsl.sh`**
 
@@ -906,38 +1040,76 @@ Write a script that:
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
+
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/common.sh"
 
 log_file="${LOG_DIR}/30_probe_windows_wsl-${TIMESTAMP}.log"
 exec > >(tee "$log_file") 2>&1
 
+require_ssh_alias() {
+  local label="$1"
+  local value="$2"
+  if [[ "$value" == *$'\n'* || "$value" == *$'\r'* || ! "$value" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    die "${label} contains characters unsafe for ssh invocation: ${value}"
+  fi
+}
+
 alias_plain="${SSH_ALIAS_PLAIN:-workbox-plain}"
+require_ssh_alias "SSH_ALIAS_PLAIN" "$alias_plain"
 
 if ! ssh -o BatchMode=yes -o ConnectTimeout=8 "$alias_plain" "echo WINDOWS_SSH_OK" | grep -q WINDOWS_SSH_OK; then
+  kv "LOG_FILE" "$log_file"
   partial "Windows SSH not ready for ${alias_plain}"
 fi
 kv "WINDOWS_SSH" "PASS"
 
 wsl_list="${SNAPSHOT_DIR}/wsl-list-${TIMESTAMP}.txt"
-ssh "$alias_plain" "wsl.exe -l -v" >"$wsl_list" 2>&1 || partial "wsl.exe -l -v failed"
+if ! ssh "$alias_plain" "wsl.exe -l -v" >"$wsl_list" 2>&1; then
+  cat "$wsl_list"
+  kv "WSL_LIST" "$wsl_list"
+  kv "LOG_FILE" "$log_file"
+  partial "wsl.exe -l -v failed"
+fi
 cat "$wsl_list"
 
 distro="$(python3 - "$wsl_list" <<'PY'
-import re, sys
+import re
+import sys
 from pathlib import Path
-text = Path(sys.argv[1]).read_text(errors="ignore").replace("\x00", "")
+
+raw = Path(sys.argv[1]).read_bytes()
+if raw.startswith(b"\xff\xfe") or raw.startswith(b"\xfe\xff"):
+    text = raw.decode("utf-16", errors="ignore")
+elif raw and raw[1::2].count(0) / max(len(raw[1::2]), 1) > 0.3:
+    text = raw.decode("utf-16-le", errors="ignore")
+else:
+    for encoding in ("utf-8", "cp949", "latin-1"):
+        try:
+            text = raw.decode(encoding)
+            break
+        except UnicodeDecodeError:
+            continue
+    else:
+        text = raw.decode("utf-8", errors="ignore")
+
+text = text.replace("\x00", "").replace("\ufeff", "")
 candidates = []
 for line in text.splitlines():
     cleaned = line.replace("*", " ").strip()
-    if not cleaned or cleaned.lower().startswith("name"):
+    if not cleaned:
         continue
-    name = re.split(r"\s{2,}", cleaned)[0].strip()
-    if name:
+    lower = cleaned.lower()
+    if lower.startswith("name") or lower.startswith("windows subsystem"):
+        continue
+    parts = re.split(r"\s{2,}", cleaned)
+    name = parts[0].strip()
+    if name and name not in candidates:
         candidates.append(name)
+
 for name in candidates:
     if "ubuntu" in name.lower():
         print(name)
-        raise SystemExit
+        raise SystemExit(0)
 if candidates:
     print(candidates[0])
 PY
@@ -945,19 +1117,53 @@ PY
 
 [ -n "$distro" ] || partial "No WSL distro found"
 
-probe_cmd="wsl.exe -d ${distro} --cd ~ -e bash -lc 'printf \"WSL_OK=%s\\\\n\" \"$(uname -s)\"; printf \"WSL_USER=%s\\\\n\" \"$(whoami)\"; printf \"WSL_HOME=%s\\\\n\" \"$HOME\"'"
 probe_out="${SNAPSHOT_DIR}/wsl-probe-${TIMESTAMP}.txt"
-ssh "$alias_plain" "$probe_cmd" >"$probe_out" 2>&1 || partial "WSL bash probe failed for ${distro}"
+remote_cmd="$(python3 - "$distro" <<'PY'
+import base64
+import sys
+
+distro = sys.argv[1]
+escaped_distro = distro.replace("'", "''")
+bash_script = r"""printf 'WSL_OK=%s\n' "$(uname -s)"
+printf 'WSL_USER=%s\n' "$(whoami)"
+printf 'WSL_HOME=%s\n' "$HOME"
+"""
+escaped_bash = bash_script.replace("'", "''")
+powershell = (
+    f"$Distro = '{escaped_distro}'; "
+    f"$Script = '{escaped_bash}'; "
+    "& wsl.exe -d $Distro --cd '~' -e bash -lc $Script"
+)
+encoded = base64.b64encode(powershell.encode("utf-16-le")).decode("ascii")
+print(f"powershell.exe -NoLogo -NoProfile -EncodedCommand {encoded}")
+PY
+)"
+
+if ! ssh "$alias_plain" "$remote_cmd" >"$probe_out" 2>&1; then
+  cat "$probe_out"
+  kv "WSL_DISTRO" "$distro"
+  kv "WSL_PROBE" "$probe_out"
+  kv "LOG_FILE" "$log_file"
+  partial "WSL bash probe failed for ${distro}"
+fi
 cat "$probe_out"
 
-wsl_user="$(grep '^WSL_USER=' "$probe_out" | cut -d= -f2-)"
-wsl_home="$(grep '^WSL_HOME=' "$probe_out" | cut -d= -f2-)"
+grep -q '^WSL_OK=Linux' "$probe_out" || partial "WSL bash probe did not report Linux for ${distro}"
+wsl_user="$(grep '^WSL_USER=' "$probe_out" | head -n 1 | cut -d= -f2-)"
+wsl_home="$(grep '^WSL_HOME=' "$probe_out" | head -n 1 | cut -d= -f2-)"
+[ -n "$wsl_user" ] || partial "WSL bash probe did not report linux user"
+[ -n "$wsl_home" ] || partial "WSL bash probe did not report home"
+
 identity_set remote_wsl.distro "$distro"
 identity_set remote_wsl.linux_user "$wsl_user"
 identity_set remote_wsl.home "$wsl_home"
 
 kv "WSL_DISTRO" "$distro"
+kv "WSL_USER" "$wsl_user"
+kv "WSL_HOME" "$wsl_home"
 kv "WSL_BASH" "PASS"
+kv "WSL_LIST" "$wsl_list"
+kv "WSL_PROBE" "$probe_out"
 kv "LOG_FILE" "$log_file"
 pass "Windows and WSL probe complete"
 ```

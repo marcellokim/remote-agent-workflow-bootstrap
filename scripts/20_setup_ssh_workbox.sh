@@ -24,9 +24,16 @@ require_ssh_alias() {
   [[ "$value" =~ ^[A-Za-z0-9._-]+$ ]] || die "${label} contains characters unsafe for ssh config Host: ${value}"
 }
 
+require_ssh_token() {
+  local label="$1"
+  local value="$2"
+  require_single_line "$label" "$value"
+  [[ "$value" =~ ^[^[:space:]#]+$ ]] || die "${label} contains whitespace or comment characters unsafe for ssh config: ${value}"
+}
+
 host="$(identity_get tailscale.selected_host)"
 [ -n "$host" ] || partial "No Tailscale host selected; run 10_discover_tailscale_targets.sh first"
-require_single_line "tailscale.selected_host" "$host"
+require_ssh_token "tailscale.selected_host" "$host"
 
 windows_user="${WINDOWS_USER:-}"
 if [ -z "$windows_user" ]; then
@@ -38,6 +45,7 @@ if [ -z "$windows_user" ]; then
   partial "Set WINDOWS_USER or config/identity.yaml remote_windows.username before SSH config setup"
 fi
 require_single_line "remote_windows.username" "$windows_user"
+require_ssh_token "remote_windows.username" "$windows_user"
 
 ssh_alias_plain="${SSH_ALIAS_PLAIN:-workbox-plain}"
 ssh_alias_wsl="${SSH_ALIAS_WSL:-workbox}"
@@ -50,7 +58,7 @@ ssh_port="${ssh_port:-22}"
 
 ssh_dir="$HOME/.ssh"
 identity_file="${SSH_IDENTITY_FILE:-${ssh_dir}/id_ed25519}"
-require_single_line "SSH_IDENTITY_FILE" "$identity_file"
+require_ssh_token "SSH_IDENTITY_FILE" "$identity_file"
 
 if [ "${DRY_RUN:-0}" = "1" ]; then
   kv "DRY_RUN" "1"
@@ -58,6 +66,12 @@ else
   mkdir -p "$ssh_dir"
   chmod 700 "$ssh_dir"
   if [ ! -f "$identity_file" ]; then
+    if [ "${CREATE_SSH_KEY:-0}" != "1" ]; then
+      kv "USER_ACTION_REQUIRED" "ssh_key_create"
+      kv "SSH_IDENTITY_FILE" "$identity_file"
+      kv "LOG_FILE" "$log_file"
+      partial "SSH identity file missing; rerun with CREATE_SSH_KEY=1 after approving key creation"
+    fi
     ssh-keygen -t ed25519 -f "$identity_file" -N "" -C "codex-hermes-remote-workflow-$(id -un)@$(hostname)"
     chmod 600 "$identity_file"
   fi
@@ -140,7 +154,16 @@ start = sys.argv[3]
 end = sys.argv[4]
 text = path.read_text() if path.exists() else ""
 
-if start in text and end in text:
+start_count = text.count(start)
+end_count = text.count(end)
+if start_count != end_count:
+    raise SystemExit(
+        f"corrupt managed SSH block: {start_count} start marker(s), {end_count} end marker(s)"
+    )
+if start_count > 1:
+    raise SystemExit(f"multiple managed SSH blocks found: {start_count}")
+
+if start_count == 1:
     prefix, rest = text.split(start, 1)
     _, suffix = rest.split(end, 1)
     new_text = prefix.rstrip()
@@ -158,10 +181,17 @@ else:
 path.write_text(new_text)
 PY
 
+if ! ssh -F "$config_file" -G "$ssh_alias_plain" >/dev/null 2>"${SNAPSHOT_DIR}/ssh-config-check-${TIMESTAMP}.err"; then
+  cat "${SNAPSHOT_DIR}/ssh-config-check-${TIMESTAMP}.err"
+  kv "SSH_CONFIG_BACKUP" "$backup_file"
+  kv "LOG_FILE" "$log_file"
+  partial "SSH config syntax check failed after writing managed block"
+fi
+
 identity_set remote_windows.username "$windows_user"
 identity_set remote_windows.ssh_port "$ssh_port"
 
-if ssh -o BatchMode=yes -o ConnectTimeout=8 "$ssh_alias_plain" "echo WINDOWS_SSH_OK" | grep -q WINDOWS_SSH_OK; then
+if ssh -F "$config_file" -o BatchMode=yes -o ConnectTimeout=8 "$ssh_alias_plain" "echo WINDOWS_SSH_OK" | grep -q WINDOWS_SSH_OK; then
   kv "SSH_ALIAS_WORKBOX_PLAIN" "PASS"
 else
   kv "SSH_ALIAS_WORKBOX_PLAIN" "FAIL"
