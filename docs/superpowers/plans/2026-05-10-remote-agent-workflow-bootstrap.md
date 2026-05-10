@@ -1201,7 +1201,7 @@ Expected: commit succeeds.
 - Create: `scripts/40_bootstrap_hermes.sh`
 - Create: `scripts/50_configure_hermes_gateway.sh`
 
-- [ ] **Step 1: Create `templates/polkit_hermes_gateway.rules`**
+- [x] **Step 1: Create `templates/polkit_hermes_gateway.rules`**
 
 Write:
 
@@ -1226,7 +1226,7 @@ polkit.addRule(function(action, subject) {
 
 Expected: rule is limited to one user and one unit.
 
-- [ ] **Step 2: Create `scripts/40_bootstrap_hermes.sh`**
+- [x] **Step 2: Create `scripts/40_bootstrap_hermes.sh`**
 
 Write a script that:
 
@@ -1283,7 +1283,7 @@ pass "Hermes bootstrapped or repaired"
 
 Expected: existing Hermes is updated/configured; missing Hermes is clearly reported as user-action-required.
 
-- [ ] **Step 3: Create `scripts/50_configure_hermes_gateway.sh`**
+- [x] **Step 3: Create `scripts/50_configure_hermes_gateway.sh`**
 
 Write a script that:
 
@@ -1346,7 +1346,7 @@ pass "Hermes gateway service configured"
 
 Expected: system unit receives a constrained Polkit rule; user unit uses `systemctl --user`.
 
-- [ ] **Step 4: Verify syntax**
+- [x] **Step 4: Verify syntax**
 
 Run:
 
@@ -1358,7 +1358,7 @@ bash -n scripts/50_configure_hermes_gateway.sh
 
 Expected: no syntax errors.
 
-- [ ] **Step 5: Commit Hermes bootstrap and gateway scripts**
+- [x] **Step 5: Commit Hermes bootstrap and gateway scripts**
 
 Run:
 
@@ -1368,6 +1368,13 @@ git commit -m "Add Hermes bootstrap and gateway repair" -m "Repair Hermes config
 ```
 
 Expected: commit succeeds.
+
+Task 5 implementation hardening:
+
+- Remote WSL execution uses encoded PowerShell wrappers instead of interpolating raw WSL distro names into SSH command strings.
+- `scripts/50_configure_hermes_gateway.sh` supports `DRY_RUN=1` with explicit `WSL_DISTRO`, `WSL_USER`, `HERMES_GATEWAY_UNIT`, and `HERMES_GATEWAY_UNIT_TYPE` overrides so Polkit rendering can be verified without remote service writes.
+- System gateway repair installs only the constrained Polkit rule after `sudo -n true` succeeds; unavailable sudo authority returns `USER_ACTION_REQUIRED`/`RESULT=PARTIAL`.
+- No broad sudoers rule is created, and the Polkit template remains limited to the discovered WSL user, the selected gateway unit, and start/stop/restart/reload/try-restart verbs.
 
 ---
 
