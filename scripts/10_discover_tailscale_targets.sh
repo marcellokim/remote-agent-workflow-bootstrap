@@ -9,6 +9,7 @@ exec > >(tee "$log_file") 2>&1
 log "Discovering Tailscale targets"
 
 have tailscale || partial "tailscale CLI missing; install or log in to Tailscale before continuing"
+have python3 || partial "python3 missing; cannot parse tailscale status JSON"
 
 status_json="${SNAPSHOT_DIR}/tailscale-status-${TIMESTAMP}.json"
 status_err="${status_json}.err"

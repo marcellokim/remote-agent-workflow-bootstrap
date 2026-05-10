@@ -8,11 +8,21 @@ exec > >(tee "$log_file") 2>&1
 
 log "Collecting local macOS state"
 
-identity_set local_mac.username "$(id -un)"
-identity_set local_mac.home "$HOME"
-identity_set local_mac.codex_workspace_root "$KIT_ROOT"
-
 partial_reasons=()
+missing=()
+for tool in tailscale ssh scp rsync git python3; do
+  if ! have "$tool"; then
+    missing+=("$tool")
+  fi
+done
+
+if have python3; then
+  identity_set local_mac.username "$(id -un)"
+  identity_set local_mac.home "$HOME"
+  identity_set local_mac.codex_workspace_root "$KIT_ROOT"
+else
+  partial_reasons+=("python3_missing_identity_not_written")
+fi
 
 if ! snapshot_command macos-sw_vers sw_vers; then
   partial_reasons+=("sw_vers_failed")
@@ -38,7 +48,6 @@ if ! snapshot_command shell-env-redacted bash -c '
   partial_reasons+=("env_snapshot_failed")
 fi
 
-missing=()
 for tool in tailscale ssh scp rsync git python3; do
   if have "$tool"; then
     kv "TOOL_${tool}" "present"
