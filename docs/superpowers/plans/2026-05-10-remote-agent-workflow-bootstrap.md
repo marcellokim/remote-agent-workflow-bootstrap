@@ -189,11 +189,11 @@ portability:
 known_good_examples:
   ssh_alias_plain: workbox-plain
   ssh_alias_wsl: workbox
-  tailscale_host_example: yd-pc.tail4e595d.ts.net
-  windows_user_example: marce
+  tailscale_host_example: example-host.tailnet.example.ts.net
+  windows_user_example: example-windows-user
   wsl_distro_example: Ubuntu-24.04
-  hermes_home_example: /home/marce/.hermes
-  hermes_cli_example: /home/marce/.local/bin/hermes
+  hermes_home_example: /home/example-user/.hermes
+  hermes_cli_example: /home/example-user/.local/bin/hermes
 ```
 
 Expected: current values are examples only.
@@ -1559,10 +1559,10 @@ Expected: `config/identity.yaml` contains local Mac and Tailscale data. If Tails
 
 - [ ] **Step 2: Run SSH setup with discovered or supplied Windows user**
 
-If `remote_windows.username` is empty, run with the known current user only after confirming it still applies:
+If `remote_windows.username` is empty, ask the user for the Windows SSH username, then run with that supplied value:
 
 ```bash
-WINDOWS_USER=marce scripts/20_setup_ssh_workbox.sh
+WINDOWS_USER=<user-provided-windows-ssh-username> scripts/20_setup_ssh_workbox.sh
 ```
 
 Expected: `SSH_ALIAS_WORKBOX_PLAIN=PASS` or a clear auth-related partial result.

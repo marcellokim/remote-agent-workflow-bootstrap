@@ -16,8 +16,8 @@ portability:
 known_good_examples:
   ssh_alias_plain: workbox-plain
   ssh_alias_wsl: workbox
-  tailscale_host_example: yd-pc.tail4e595d.ts.net
-  windows_user_example: marce
+  tailscale_host_example: example-host.tailnet.example.ts.net
+  windows_user_example: example-windows-user
   wsl_distro_example: Ubuntu-24.04
-  hermes_home_example: /home/marce/.hermes
-  hermes_cli_example: /home/marce/.local/bin/hermes
+  hermes_home_example: /home/example-user/.hermes
+  hermes_cli_example: /home/example-user/.local/bin/hermes
