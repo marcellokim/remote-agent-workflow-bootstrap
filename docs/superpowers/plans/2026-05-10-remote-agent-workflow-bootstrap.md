@@ -1739,6 +1739,8 @@ Hardening applied in the implementation:
 - Make `DRY_RUN=1` local-only: print bundle manifest and planned remote actions without SSH writes.
 - Limit portfolio-polisher removal to paths under `~/.hermes/skills`.
 - Verify both SOUL policy markers and portfolio-polisher exclusion after the remote apply.
+- Skip optional docs/source files from the transfer bundle when they contain private local path markers.
+- Bound optional `hermes chat` smoke with `timeout` and require the expected smoke token.
 
 - [ ] **Step 4: Verify syntax**
 

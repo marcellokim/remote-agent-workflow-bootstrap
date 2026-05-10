@@ -40,13 +40,32 @@ add_manifest_path() {
   fi
 }
 
+has_private_content() {
+  local path="$1"
+  LC_ALL=C grep -E '(/Users/[^[:space:]/]+/|[.]codex/(skills|plugins/cache)|ydmac|yd-pc|marce)' "$path" >/dev/null 2>&1
+}
+
+add_optional_public_path() {
+  local path="$1"
+  local full_path="${KIT_ROOT}/${path}"
+  if [ ! -e "$full_path" ]; then
+    kv "OPTIONAL_MISSING" "$path"
+    return
+  fi
+  if has_private_content "$full_path"; then
+    kv "OPTIONAL_SKIPPED_PRIVATE_CONTENT" "$path"
+    return
+  fi
+  printf '%s\n' "$path" >>"$manifest_path"
+}
+
 build_bundle_manifest() {
   : >"$manifest_path"
 
   add_manifest_path "templates/hermes_soul_skill_routing_policy.md"
   add_manifest_path "templates/hermes_handoff_prompt.md"
-  add_manifest_path "docs/hermes-attach-shortlist.md"
-  add_manifest_path "docs/hermes-skill-migration-brief.md"
+  add_optional_public_path "docs/hermes-attach-shortlist.md"
+  add_optional_public_path "docs/hermes-skill-migration-brief.md"
 
   if [ -d "${KIT_ROOT}/sources" ]; then
     (
@@ -62,6 +81,13 @@ build_bundle_manifest() {
         ! -name '*.tar.gz' \
         ! -name '*.zip' \
         \( -name 'SKILL.md' -o -name '*.md' -o -name '*.yaml' -o -name '*.yml' -o -name '*.sh' -o -name '*.py' -o -name '*.ts' \) |
+        while IFS= read -r source_path; do
+          if has_private_content "${KIT_ROOT}/${source_path}"; then
+            kv "OPTIONAL_SKIPPED_PRIVATE_CONTENT" "$source_path" >&2
+          else
+            printf '%s\n' "$source_path"
+          fi
+        done |
         LC_ALL=C sort >>"$manifest_path"
     )
   else
@@ -209,7 +235,7 @@ fi
 
 if remote_wsl "hermes chat --help >/dev/null 2>&1"; then
   chat_out="${SNAPSHOT_DIR}/hermes-chat-smoke-${TIMESTAMP}.txt"
-  if remote_wsl "hermes chat -q 'Reply with HERMES_SKILL_MIGRATION_SMOKE only.' 2>/dev/null | head -n 5" >"$chat_out" 2>&1; then
+  if remote_wsl "command -v timeout >/dev/null 2>&1 && timeout 30s bash -lc \"set -o pipefail; hermes chat -q 'Reply with HERMES_SKILL_MIGRATION_SMOKE only.' 2>/dev/null | head -n 5 | grep -F 'HERMES_SKILL_MIGRATION_SMOKE'\"" >"$chat_out" 2>&1; then
     kv "HERMES_CHAT_SMOKE" "$chat_out"
   else
     kv "HERMES_CHAT_SMOKE" "skipped_or_failed"
