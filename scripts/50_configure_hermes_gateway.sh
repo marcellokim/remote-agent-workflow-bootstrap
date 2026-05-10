@@ -137,11 +137,26 @@ if [ "$unit_type" = "system" ]; then
   fi
 
   remote_tmp="/tmp/polkit-hermes-gateway-${TIMESTAMP}.rules"
-  remote_wsl "cat > '$remote_tmp' <<'EOF'
+  local_sha="$(python3 - "$rendered" <<'PY'
+import hashlib
+import sys
+from pathlib import Path
+print(hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest())
+PY
+)"
+  remote_wsl "set -euo pipefail
+cat > '$remote_tmp' <<'EOF'
 $(cat "$rendered")
 EOF
 sudo install -m 0644 -o root -g root '$remote_tmp' /etc/polkit-1/rules.d/49-hermes-gateway.rules
 rm -f '$remote_tmp'
+python3 - <<'PY'
+import hashlib
+from pathlib import Path
+expected = '$local_sha'
+actual = hashlib.sha256(Path('/etc/polkit-1/rules.d/49-hermes-gateway.rules').read_bytes()).hexdigest()
+raise SystemExit(0 if actual == expected else 1)
+PY
 if systemctl list-unit-files polkit.service >/dev/null 2>&1 || systemctl list-units polkit.service >/dev/null 2>&1; then
   sudo systemctl try-restart polkit.service >/dev/null 2>&1 || true
 fi"

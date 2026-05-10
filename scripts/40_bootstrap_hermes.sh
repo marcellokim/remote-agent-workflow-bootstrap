@@ -71,13 +71,18 @@ if ! remote_wsl "hermes update --check" >"$update_check" 2>&1; then
 fi
 cat "$update_check"
 
-if grep -Eiq 'update available|new version|upgrade available' "$update_check"; then
+if grep -Eiq 'already up to date|up to date|no update available|no updates available' "$update_check"; then
+  kv "HERMES_UPDATE" "not-needed"
+elif grep -Eiq 'update available|new version|upgrade available|commits behind' "$update_check"; then
+  kv "HERMES_UPDATE" "available"
   if remote_wsl "hermes update --help 2>&1 | grep -q -- '--backup'"; then
     remote_wsl "hermes update --backup --yes"
   else
     kv "HERMES_UPDATE_BACKUP_FLAG" "unavailable"
     remote_wsl "hermes update --yes"
   fi
+else
+  kv "HERMES_UPDATE" "not-detected"
 fi
 
 config_check="${SNAPSHOT_DIR}/hermes-config-check-${TIMESTAMP}.txt"
