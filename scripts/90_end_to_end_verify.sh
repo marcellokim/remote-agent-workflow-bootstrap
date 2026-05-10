@@ -65,7 +65,7 @@ require_unit_name() {
 add_failure() {
   local message="$1"
   failures+=("$message")
-  summary="FAIL"
+  summary="BLOCKED"
   kv "FAILURE" "$message"
 }
 
@@ -81,6 +81,9 @@ add_partial() {
 add_optional_missing() {
   local message="$1"
   optional_missing+=("$message")
+  if [ "$summary" = "PASS" ]; then
+    summary="PARTIAL"
+  fi
   kv "OPTIONAL_MISSING" "$message"
 }
 
@@ -112,8 +115,17 @@ snapshot_path() {
 
 remote_wsl() {
   local script="$1"
+  local quoted_script
+  local wrapped_script
   local encoded
-  encoded="$(python3 - "$distro" "$script" <<'PY'
+  quoted_script="$(printf '%q' "$script")"
+  wrapped_script="set -euo pipefail
+if command -v timeout >/dev/null 2>&1; then
+  timeout ${REMOTE_WSL_TIMEOUT_SECONDS:-120}s bash -lc ${quoted_script}
+else
+  bash -lc ${quoted_script}
+fi"
+  encoded="$(python3 - "$distro" "$wrapped_script" <<'PY'
 import base64
 import sys
 
@@ -127,7 +139,7 @@ powershell = (
 print(base64.b64encode(powershell.encode("utf-16-le")).decode("ascii"))
 PY
 )"
-  ssh "$alias_plain" "powershell.exe -NoLogo -NoProfile -EncodedCommand ${encoded}"
+  ssh "${SSH_OPTIONS[@]}" "$alias_plain" "powershell.exe -NoLogo -NoProfile -EncodedCommand ${encoded}"
 }
 
 capture_remote_wsl() {
@@ -264,7 +276,7 @@ finish() {
     PARTIAL)
       partial "End-to-end verification finished with non-blocking gaps"
       ;;
-    FAIL)
+    BLOCKED)
       printf 'RESULT=FAIL\n'
       exit 1
       ;;
@@ -279,7 +291,7 @@ on_error() {
   local status="$?"
   local line="${1:-unknown}"
   if [ "$finished" != "1" ]; then
-    summary="FAIL"
+    summary="BLOCKED"
     failures+=("Unexpected verifier error at line ${line} with exit status ${status}.")
     write_report || true
     kv "END_TO_END" "$summary" || true
@@ -290,12 +302,35 @@ on_error() {
   exit "$status"
 }
 
+on_signal() {
+  local signal="$1"
+  if [ "$finished" != "1" ]; then
+    summary="BLOCKED"
+    failures+=("Verifier interrupted by ${signal}; report written before exit.")
+    write_report || true
+    kv "END_TO_END" "$summary" || true
+    kv "REPORT_FILE" "$report_file" || true
+    kv "LOG_FILE" "$log_file" || true
+    printf 'RESULT=FAIL\n'
+  fi
+  case "$signal" in
+    INT) exit 130 ;;
+    TERM) exit 143 ;;
+    HUP) exit 129 ;;
+    *) exit 1 ;;
+  esac
+}
+
 trap 'on_error "$LINENO"' ERR
+trap 'on_signal INT' INT
+trap 'on_signal TERM' TERM
+trap 'on_signal HUP' HUP
 
 alias_plain="${SSH_ALIAS_PLAIN:-workbox-plain}"
 distro="${WSL_DISTRO:-$(identity_get remote_wsl.distro)}"
 gateway_unit="${HERMES_GATEWAY_UNIT:-$(identity_get hermes.gateway_unit)}"
 gateway_unit="${gateway_unit:-hermes-gateway.service}"
+SSH_OPTIONS=(-o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
 
 if ! require_ssh_alias "SSH_ALIAS_PLAIN" "$alias_plain"; then
   add_user_required "Set SSH_ALIAS_PLAIN to the validated Windows SSH alias from scripts/20_setup_ssh_workbox.sh."
@@ -315,7 +350,7 @@ fi
 
 log "Running end-to-end verification through SSH alias ${alias_plain} and discovered WSL distro ${distro}"
 
-if capture_local "WINDOWS_SSH_SNAPSHOT" "verify-windows-ssh" ssh -o BatchMode=yes -o ConnectTimeout=8 "$alias_plain" "echo WINDOWS_SSH_OK"; then
+if capture_local "WINDOWS_SSH_SNAPSHOT" "verify-windows-ssh" ssh "${SSH_OPTIONS[@]}" "$alias_plain" "echo WINDOWS_SSH_OK"; then
   if grep -q '^WINDOWS_SSH_OK$' "$last_snapshot"; then
     windows_ssh="PASS"
     kv "WINDOWS_SSH" "PASS"
@@ -419,6 +454,7 @@ if ! command -v timeout >/dev/null 2>&1; then
 fi
 timeout 30s bash -lc \"hermes chat -q 'Reply exactly: ${chat_token}' 2>/tmp/hermes-end-to-end-smoke.err\""
   if capture_remote_wsl "HERMES_CHAT_SMOKE_SNAPSHOT" "verify-hermes-chat" "$chat_script"; then
+    remote_wsl "rm -f /tmp/hermes-end-to-end-smoke.err" >/dev/null 2>&1 || true
     chat_output="$(tr -d '\r\n[:space:]' <"$last_snapshot")"
     if [ "$chat_output" = "$chat_token" ]; then
       hermes_chat_status="PASS"
@@ -428,6 +464,7 @@ timeout 30s bash -lc \"hermes chat -q 'Reply exactly: ${chat_token}' 2>/tmp/herm
       add_partial "Hermes chat smoke ran but did not return the exact expected token."
     fi
   else
+    remote_wsl "rm -f /tmp/hermes-end-to-end-smoke.err" >/dev/null 2>&1 || true
     hermes_chat_status="PARTIAL"
     add_partial "Hermes chat is supported but the bounded smoke test failed."
   fi

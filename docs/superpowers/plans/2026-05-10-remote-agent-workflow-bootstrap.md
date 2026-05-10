@@ -1887,6 +1887,13 @@ partial "End-to-end verification finished with non-blocking gaps"
 
 Expected: final report always records identity, evidence, and residual risks.
 
+Hardening applied in the implementation:
+- Keep report summaries in the public contract shape: `PASS`, `PARTIAL`, or `BLOCKED`; stdout still emits `RESULT=FAIL` for blocked verifier exits.
+- Run remote WSL probes through non-interactive SSH options and a bounded remote `timeout` wrapper when available.
+- Downgrade missing optional remote Codex or Hermes chat smoke evidence to `PARTIAL`, not `PASS`.
+- Write the final report on unexpected errors and interrupt signals when possible.
+- Require explicit final approval before a future agent creates or pushes a public GitHub repository.
+
 - [ ] **Step 2: Create `MASTER_PROMPT.md`**
 
 Write a master prompt with these exact top-level sections:

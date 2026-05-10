@@ -42,4 +42,4 @@ Proceed autonomously on safe, reversible discovery, local file creation, SSH pro
 
 ## Publication Rule
 
-The user requested open-source GitHub publication after the kit is complete. Before publishing, run a secret scan, show staged files, confirm repository name if absent, then create/push the public repository.
+The user requested open-source GitHub publication after the kit is complete. Before publishing, run a secret scan, show staged files, state the exact repository name and visibility, then get explicit final approval before creating or pushing the public repository.
