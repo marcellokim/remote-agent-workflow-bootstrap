@@ -1,0 +1,16 @@
+# BEGIN CODEX-HERMES-REMOTE-WORKFLOW
+Host {{SSH_ALIAS_PLAIN}}
+  HostName {{TAILSCALE_HOST}}
+  User {{WINDOWS_USER}}
+  Port {{SSH_PORT}}
+  IdentityFile {{IDENTITY_FILE}}
+  IdentitiesOnly yes
+
+Host {{SSH_ALIAS_WSL}}
+  HostName {{TAILSCALE_HOST}}
+  User {{WINDOWS_USER}}
+  Port {{SSH_PORT}}
+  IdentityFile {{IDENTITY_FILE}}
+  IdentitiesOnly yes
+{{WSL_REMOTE_COMMAND_BLOCK}}
+# END CODEX-HERMES-REMOTE-WORKFLOW

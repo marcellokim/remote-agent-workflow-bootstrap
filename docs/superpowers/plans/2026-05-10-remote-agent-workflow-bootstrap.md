@@ -897,7 +897,7 @@ kv "LOG_FILE" "$log_file"
 pass "SSH aliases configured"
 ```
 
-Expected: script writes marker-bounded SSH config and asks for `WINDOWS_USER` only when not discovered.
+Expected: script writes marker-bounded SSH config and asks for `WINDOWS_USER` only when not discovered. If `remote_wsl.distro` is not known yet, the WSL alias is written without a guessed `RemoteCommand`; after `scripts/30_probe_windows_wsl.sh` discovers the distro, rerun this script to install the concrete WSL command. `DRY_RUN=1` renders the marker-bounded block without creating keys or editing `~/.ssh/config`.
 
 - [ ] **Step 3: Create `scripts/30_probe_windows_wsl.sh`**
 
