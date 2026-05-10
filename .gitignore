@@ -12,6 +12,15 @@ config/identity.yaml
 *.tar.gz
 *.zip
 
+# Local-only migration scratch inputs
+sources/
+docs/hermes-*.md
+scripts/audit_codex_skills_for_hermes.py
+scripts/hermes_dedupe_migrated_skills.py
+scripts/revert_out_of_scope_hermes_agent_line.py
+scripts/run_hermes_handoff_remote.sh
+scripts/verify_hermes_dedupe.py
+
 # Secret-bearing local files
 .env
 *.pem

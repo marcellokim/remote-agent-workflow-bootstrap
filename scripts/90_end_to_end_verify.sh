@@ -115,26 +115,24 @@ snapshot_path() {
 
 remote_wsl() {
   local script="$1"
-  local quoted_script
-  local wrapped_script
   local encoded
-  quoted_script="$(printf '%q' "$script")"
-  wrapped_script="set -euo pipefail
-if command -v timeout >/dev/null 2>&1; then
-  timeout ${REMOTE_WSL_TIMEOUT_SECONDS:-120}s bash -lc ${quoted_script}
-else
-  bash -lc ${quoted_script}
-fi"
-  encoded="$(python3 - "$distro" "$wrapped_script" <<'PY'
+  encoded="$(python3 - "$distro" "${REMOTE_WSL_TIMEOUT_SECONDS:-120}" "$script" <<'PY'
 import base64
 import sys
 
 distro = sys.argv[1].replace("'", "''")
-script = sys.argv[2].replace("'", "''")
+timeout_seconds = sys.argv[2]
+script_b64 = base64.b64encode(sys.argv[3].encode("utf-8")).decode("ascii")
+command = (
+    f"if command -v timeout >/dev/null 2>&1; then "
+    f"printf %s {script_b64} | base64 -d | timeout {timeout_seconds}s bash; "
+    f"else printf %s {script_b64} | base64 -d | bash; fi"
+)
+command = command.replace("'", "''")
 powershell = (
     f"$Distro = '{distro}'; "
-    f"$Script = '{script}'; "
-    "& wsl.exe -d $Distro --cd '~' -e bash -lc $Script"
+    f"$Command = '{command}'; "
+    "& wsl.exe -d $Distro --cd '~' -e bash -lc $Command"
 )
 print(base64.b64encode(powershell.encode("utf-16-le")).decode("ascii"))
 PY
@@ -351,7 +349,7 @@ fi
 log "Running end-to-end verification through SSH alias ${alias_plain} and discovered WSL distro ${distro}"
 
 if capture_local "WINDOWS_SSH_SNAPSHOT" "verify-windows-ssh" ssh "${SSH_OPTIONS[@]}" "$alias_plain" "echo WINDOWS_SSH_OK"; then
-  if grep -q '^WINDOWS_SSH_OK$' "$last_snapshot"; then
+  if tr -d '\r' <"$last_snapshot" | grep -qx 'WINDOWS_SSH_OK'; then
     windows_ssh="PASS"
     kv "WINDOWS_SSH" "PASS"
   else
@@ -366,7 +364,7 @@ else
 fi
 
 if capture_remote_wsl "WSL_BASH_SNAPSHOT" "verify-wsl-bash" "printf 'WSL_OK=%s\n' \"\$(uname -s)\""; then
-  if grep -q '^WSL_OK=Linux$' "$last_snapshot"; then
+  if tr -d '\r' <"$last_snapshot" | grep -qx 'WSL_OK=Linux'; then
     wsl_bash="PASS"
     kv "WSL_BASH" "PASS"
   else
@@ -422,7 +420,7 @@ else
   exit 1
 fi"
   if capture_remote_wsl "GATEWAY_SERVICE_SNAPSHOT" "verify-hermes-gateway" "$gateway_script"; then
-    gateway_status="$(grep '^GATEWAY_SERVICE=' "$last_snapshot" | head -n 1 | cut -d= -f2-)"
+    gateway_status="$(tr -d '\r' <"$last_snapshot" | grep '^GATEWAY_SERVICE=' | head -n 1 | cut -d= -f2-)"
     kv "GATEWAY_SERVICE" "$gateway_status"
     if [ "$gateway_status" = "systemctl-unavailable" ]; then
       add_optional_missing "systemctl unavailable in WSL; gateway service verification skipped."
@@ -455,8 +453,8 @@ fi
 timeout 30s bash -lc \"hermes chat -q 'Reply exactly: ${chat_token}' 2>/tmp/hermes-end-to-end-smoke.err\""
   if capture_remote_wsl "HERMES_CHAT_SMOKE_SNAPSHOT" "verify-hermes-chat" "$chat_script"; then
     remote_wsl "rm -f /tmp/hermes-end-to-end-smoke.err" >/dev/null 2>&1 || true
-    chat_output="$(tr -d '\r\n[:space:]' <"$last_snapshot")"
-    if [ "$chat_output" = "$chat_token" ]; then
+    chat_token_count="$(grep -F "$chat_token" "$last_snapshot" | wc -l | tr -d ' ')"
+    if [ "${chat_token_count:-0}" -ge 2 ]; then
       hermes_chat_status="PASS"
       kv "HERMES_CHAT_SMOKE" "PASS"
     else

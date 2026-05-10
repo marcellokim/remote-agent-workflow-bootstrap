@@ -88,11 +88,13 @@ bash_script = r"""printf 'WSL_OK=%s\n' "$(uname -s)"
 printf 'WSL_USER=%s\n' "$(whoami)"
 printf 'WSL_HOME=%s\n' "$HOME"
 """
-escaped_bash = bash_script.replace("'", "''")
+bash_b64 = base64.b64encode(bash_script.encode("utf-8")).decode("ascii")
+command = f"printf %s {bash_b64} | base64 -d | bash"
+escaped_command = command.replace("'", "''")
 powershell = (
     f"$Distro = '{escaped_distro}'; "
-    f"$Script = '{escaped_bash}'; "
-    "& wsl.exe -d $Distro --cd '~' -e bash -lc $Script"
+    f"$Command = '{escaped_command}'; "
+    "& wsl.exe -d $Distro --cd '~' -e bash -lc $Command"
 )
 encoded = base64.b64encode(powershell.encode("utf-16-le")).decode("ascii")
 print(f"powershell.exe -NoLogo -NoProfile -EncodedCommand {encoded}")

@@ -29,11 +29,13 @@ import base64
 import sys
 
 distro = sys.argv[1].replace("'", "''")
-script = sys.argv[2].replace("'", "''")
+script_b64 = base64.b64encode(sys.argv[2].encode("utf-8")).decode("ascii")
+command = f"printf %s {script_b64} | base64 -d | bash"
+command = command.replace("'", "''")
 powershell = (
     f"$Distro = '{distro}'; "
-    f"$Script = '{script}'; "
-    "& wsl.exe -d $Distro --cd '~' -e bash -lc $Script"
+    f"$Command = '{command}'; "
+    "& wsl.exe -d $Distro --cd '~' -e bash -lc $Command"
 )
 print(base64.b64encode(powershell.encode("utf-16-le")).decode("ascii"))
 PY

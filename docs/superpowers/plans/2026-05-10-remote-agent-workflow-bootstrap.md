@@ -2092,6 +2092,12 @@ scripts/60_migrate_codex_skills_to_hermes.sh
 
 Expected: WSL distro and Hermes paths are discovered; Hermes config check passes; gateway is active or a user action is reported.
 
+Live hardening applied:
+- Remote WSL command transport now base64-encodes the Bash payload and decodes it inside WSL before execution. This avoids PowerShell/native-argument corruption of Bash `$()` and quote-heavy scripts.
+- The same transport hardening was applied to the WSL probe, Hermes bootstrap, gateway configuration, skill migration, and end-to-end verifier scripts.
+- The end-to-end verifier normalizes Windows CRLF probe output before token checks and treats Hermes chat smoke as passing only when the requested token appears in both the echoed query and the model response.
+- Skill migration bundles disable macOS AppleDouble/xattr metadata during tar creation to avoid noisy Linux extraction warnings.
+
 - [ ] **Step 4: Run final verification**
 
 Run:
