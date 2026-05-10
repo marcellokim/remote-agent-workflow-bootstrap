@@ -805,12 +805,11 @@ Host {{SSH_ALIAS_WSL}}
   Port {{SSH_PORT}}
   IdentityFile {{IDENTITY_FILE}}
   IdentitiesOnly yes
-  RequestTTY yes
-  RemoteCommand wsl.exe -d {{WSL_DISTRO}} --cd ~ -e bash -lc 'tmux new -A -s hermes'
+{{WSL_REMOTE_COMMAND_BLOCK}}
 # END CODEX-HERMES-REMOTE-WORKFLOW
 ```
 
-Expected: template has markers and no private values.
+Expected: template has markers, no private values, and defers WSL command rendering through `{{WSL_REMOTE_COMMAND_BLOCK}}`.
 
 - [ ] **Step 2: Create `scripts/20_setup_ssh_workbox.sh`**
 
